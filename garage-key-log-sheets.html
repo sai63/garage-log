@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Garage Log — Vehicle Check-Out & Odometer Tracker</title>
+<style>
+  /* ============================================================
+     BEFORE USING: paste your deployed Apps Script Web App URL
+     into SHEET_WEBAPP_URL near the top of the <script> block below.
+     Set up drivers + PINs in the "Users" tab of your Google Sheet.
+     ============================================================ */
+  :root{
+    --ink:#1B2027; --ink-soft:#4A5160; --paper:#F4F3F0; --panel:#FFFFFF; --line:#DEDBD4;
+    --orange:#E0561F; --orange-dim:#F3D9CC; --green:#2F8A4B; --green-dim:#DCEEE1;
+    --amber:#B8790A; --amber-dim:#F5E6C8;
+    --mono:'JetBrains Mono','SFMono-Regular',Consolas,monospace;
+    --sans:'Manrope',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; font-family:var(--sans); background:var(--paper); color:var(--ink); -webkit-font-smoothing:antialiased;}
+  header{background:var(--ink); color:#fff; padding:22px 28px; display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; border-bottom:4px solid var(--orange);}
+  header h1{font-size:19px; margin:0;}
+  header .tag{font-family:var(--mono); font-size:11px; color:#C9CDD6; letter-spacing:1px; text-transform:uppercase; margin-top:4px;}
+  header .stats{display:flex; align-items:center; gap:22px; font-family:var(--mono);}
+  header .stats .who{font-family:var(--sans); font-size:13px; color:#fff; display:flex; align-items:center; gap:10px;}
+  header .stats .who .pill{background:var(--orange); padding:5px 12px; border-radius:20px; font-weight:700; font-size:12px;}
+  header .stats button{background:transparent; border:1px solid #4A5160; color:#C9CDD6; padding:6px 12px; border-radius:6px; font-size:12px; cursor:pointer;}
+  header .stats div.num-block{text-align:right;}
+  header .stats .num{font-size:22px; font-weight:700; line-height:1;}
+  header .stats .lbl{font-size:10px; color:#B9BEC9; text-transform:uppercase; letter-spacing:0.8px; margin-top:3px;}
+  nav{display:flex; gap:2px; background:var(--panel); border-bottom:1px solid var(--line); padding:0 24px;}
+  nav button{border:none; background:transparent; padding:14px 18px; font-family:var(--sans); font-size:14px; font-weight:600; color:var(--ink-soft); cursor:pointer; border-bottom:3px solid transparent;}
+  nav button.active{color:var(--ink); border-bottom-color:var(--orange);}
+  main{max-width:980px; margin:0 auto; padding:28px 24px 80px;}
+  .panel{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:24px; margin-bottom:20px;}
+  .panel h2{font-size:15px; margin:0 0 4px;}
+  .panel .sub{color:var(--ink-soft); font-size:13px; margin:0 0 18px;}
+  label{display:block; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; color:var(--ink-soft); margin-bottom:6px;}
+  select, input[type=text], input[type=number], textarea{width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:6px; font-size:14px; font-family:var(--sans); background:#FCFBF9; color:var(--ink);}
+  input[type=number]{font-family:var(--mono); font-size:16px;}
+  .field{margin-bottom:16px;}
+  .row2{display:grid; grid-template-columns:1fr 1fr; gap:16px;}
+  textarea{resize:vertical; min-height:60px;}
+  .odo-display{background:var(--ink); border-radius:8px; padding:14px 18px; display:flex; align-items:baseline; gap:10px; margin-bottom:16px;}
+  .odo-display .digits{font-family:var(--mono); font-size:30px; color:#fff; letter-spacing:2px; font-variant-numeric:tabular-nums;}
+  .odo-display .unit{font-family:var(--mono); font-size:12px; color:#9AA0AC; text-transform:uppercase;}
+  button.primary{background:var(--orange); color:#fff; border:none; padding:13px 22px; border-radius:6px; font-size:14px; font-weight:700; cursor:pointer;}
+  button.primary:disabled{background:#C9C6BE; cursor:not-allowed;}
+  button.ghost{background:transparent; border:1px solid var(--line); color:var(--ink); padding:8px 14px; border-radius:6px; font-size:13px; cursor:pointer; font-weight:600;}
+  .badge{display:inline-block; padding:3px 9px; border-radius:20px; font-size:11px; font-weight:700; text-transform:uppercase;}
+  .badge.out{background:var(--amber-dim); color:var(--amber);}
+  .badge.in{background:var(--green-dim); color:var(--green);}
+  table{width:100%; border-collapse:collapse; font-size:13px;}
+  th{text-align:left; padding:10px; border-bottom:2px solid var(--ink); font-size:11px; text-transform:uppercase; color:var(--ink-soft);}
+  td{padding:11px 10px; border-bottom:1px solid var(--line); vertical-align:top;}
+  .mono{font-family:var(--mono);}
+  .muted{color:var(--ink-soft);}
+  .empty{text-align:center; padding:40px 20px; color:var(--ink-soft);}
+  .toolbar{display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; gap:10px; flex-wrap:wrap;}
+  .banner{background:var(--orange-dim); border:1px solid var(--orange); color:#7a3313; border-radius:8px; padding:12px 16px; font-size:13px; margin-bottom:20px;}
+  .banner.err{background:#F8D7DA; border-color:#DC3545; color:#58151C;}
+  .toast{position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:12px 20px; border-radius:8px; font-size:13px; opacity:0; pointer-events:none; transition:opacity .25s ease; z-index:50; max-width:80vw; text-align:center;}
+  .toast.show{opacity:1;}
+  .spinner{display:inline-block; width:14px; height:14px; border:2px solid #fff; border-top-color:transparent; border-radius:50%; animation:spin .7s linear infinite; margin-right:6px; vertical-align:-2px;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+
+  #loginScreen{ min-height:calc(100vh - 66px); display:flex; align-items:center; justify-content:center; padding:24px;}
+  .login-card{ background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:36px 32px; width:100%; max-width:340px; text-align:center;}
+  .login-card h2{ margin:0 0 6px; font-size:18px;}
+  .login-card p{ color:var(--ink-soft); font-size:13px; margin:0 0 22px;}
+  .pin-dots{ display:flex; justify-content:center; gap:12px; margin-bottom:22px;}
+  .pin-dots span{ width:14px; height:14px; border-radius:50%; border:2px solid var(--line); display:inline-block;}
+  .pin-dots span.filled{ background:var(--orange); border-color:var(--orange);}
+  .keypad{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px;}
+  .keypad button{ padding:16px 0; font-size:20px; font-family:var(--mono); font-weight:700; border:1px solid var(--line); background:#FCFBF9; border-radius:10px; cursor:pointer; color:var(--ink);}
+  .keypad button:active{ background:var(--orange-dim);}
+  .keypad button.wide{ font-size:13px; font-family:var(--sans); color:var(--ink-soft);}
+  #loginError{ color:#C0392B; font-size:13px; min-height:18px; margin-bottom:10px;}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Garage Log</h1>
+    <div class="tag">Vehicle key check-out &amp; odometer tracker — synced to Google Sheets</div>
+  </div>
+  <div class="stats">
+    <div id="whoBox" class="who" style="display:none;">
+      <span class="pill" id="whoName"></span>
+      <button id="btnLogout">Log out</button>
+    </div>
+    <div class="num-block"><div class="num" id="statOut">–</div><div class="lbl">Out now</div></div>
+  </div>
+</header>
+
+<div id="loginScreen">
+  <div class="login-card">
+    <h2>Enter your PIN</h2>
+    <p>Punch in your driver PIN to check a vehicle out or in.</p>
+    <div class="pin-dots" id="pinDots"></div>
+    <div id="loginError"></div>
+    <div class="keypad" id="keypad">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button class="wide" data-k="clear">Clear</button><button data-k="0">0</button><button class="wide" data-k="back">⌫</button>
+    </div>
+  </div>
+</div>
+
+<div id="app" style="display:none;">
+<nav>
+  <button class="tab-btn active" data-tab="checkout">Check Out</button>
+  <button class="tab-btn" data-tab="checkin">Check In</button>
+  <button class="tab-btn" data-tab="log">Manager Log</button>
+</nav>
+
+<main>
+  <div id="configWarning" class="banner err" style="display:none;">
+    This app isn't connected to a Google Sheet yet. Set <strong>SHEET_WEBAPP_URL</strong> in this file's source to your deployed Apps Script Web App URL.
+  </div>
+
+  <section id="tab-checkout">
+    <div class="panel">
+      <h2>Check out a vehicle</h2>
+      <p class="sub">Logged in as <strong id="coDriverLabel"></strong>. Pick a vehicle and log the starting odometer before you leave.</p>
+      <div class="row2">
+        <div class="field"><label>Vehicle</label><input type="text" id="outVehicle" placeholder="e.g. Vehicle 07"></div>
+        <div class="field"><label>Expected return</label><input type="text" id="outExpected" placeholder="e.g. Today 5:00 PM"></div>
+      </div>
+      <div class="field"><label>Starting odometer (mi)</label><input type="number" id="outOdo" placeholder="0"></div>
+      <div class="field"><label>Notes (optional)</label><textarea id="outNotes" placeholder="Purpose of trip, destination, etc."></textarea></div>
+      <button class="primary" id="btnCheckout">Check out vehicle</button>
+    </div>
+  </section>
+
+  <section id="tab-checkin" style="display:none;">
+    <div class="panel">
+      <h2>Check in a vehicle</h2>
+      <p class="sub">Logged in as <strong id="ciDriverLabel"></strong>. Only your own open check-outs are listed below.</p>
+      <div class="field"><label>Your open check-outs</label><select id="inSelect"></select></div>
+      <div id="inDetails"></div>
+      <div class="field"><label>Return odometer (mi)</label><input type="number" id="inOdo" placeholder="0"></div>
+      <div class="odo-display" id="milesPreview" style="display:none;">
+        <span class="digits" id="milesPreviewNum">0</span><span class="unit">miles this trip</span>
+      </div>
+      <div class="field"><label>Return notes (optional)</label><textarea id="inNotes" placeholder="Fuel level, any issues, damage, etc."></textarea></div>
+      <button class="primary" id="btnCheckin" disabled>Check in vehicle</button>
+    </div>
+  </section>
+
+  <section id="tab-log" style="display:none;">
+    <div class="panel">
+      <div class="toolbar">
+        <div><h2 style="margin-bottom:2px;">Currently out</h2><p class="sub" style="margin-bottom:0;">Vehicles not yet checked back in.</p></div>
+        <button class="ghost" id="btnRefresh">Refresh</button>
+      </div>
+      <div id="outNowTable"></div>
+    </div>
+    <div class="panel">
+      <h2 style="margin-bottom:2px;">Full history</h2>
+      <p class="sub">Live from the Google Sheet — open the Sheet directly for filtering, pivot tables, or sharing with the exec team.</p>
+      <div id="fullLogTable"></div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ── SET THIS to your deployed Apps Script Web App URL ──
+const SHEET_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbwZepf6k0Nvf-4QsM3Cf5Rek1m5eS3-CZRIfttDPXD9MYFFgR4u8u-Sjf6m72RK3TUm/exec";
+// e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+
+let cachedRows = [];
+let session = { pin: null, driver: null };
+
+function showToast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'), 2600);
+}
+function escapeHtml(s){ const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
+function isConfigured(){ return SHEET_WEBAPP_URL && SHEET_WEBAPP_URL.indexOf('PASTE_YOUR') === -1; }
+
+// Everything is a GET with query params — Apps Script Web Apps redirect
+// on response, and a redirected POST silently downgrades to GET, stripping
+// its body. GET requests aren't affected, so we use GET for writes too.
+async function apiCall(params){
+  const url = SHEET_WEBAPP_URL + '?' + new URLSearchParams(params).toString();
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('Network error: ' + res.status);
+  return res.json();
+}
+
+// ───────── LOGIN / PIN PAD ─────────
+let pinBuffer = '';
+function renderPinDots(){
+  const dots = document.getElementById('pinDots');
+  dots.innerHTML = '';
+  const len = Math.max(4, pinBuffer.length);
+  for(let i=0;i<len;i++){
+    const s = document.createElement('span');
+    if(i < pinBuffer.length) s.classList.add('filled');
+    dots.appendChild(s);
+  }
+}
+document.getElementById('keypad').addEventListener('click', async (e)=>{
+  const btn = e.target.closest('button');
+  if(!btn) return;
+  const k = btn.dataset.k;
+  document.getElementById('loginError').textContent = '';
+  if(k === 'clear'){ pinBuffer = ''; }
+  else if(k === 'back'){ pinBuffer = pinBuffer.slice(0,-1); }
+  else { if(pinBuffer.length < 8) pinBuffer += k; }
+  renderPinDots();
+  if(pinBuffer.length >= 4){ await attemptLogin(); }
+});
+
+async function attemptLogin(){
+  if(!isConfigured()){
+    document.getElementById('loginError').textContent = 'App not connected to a Sheet yet — see setup instructions.';
+    return;
+  }
+  try{
+    const result = await apiCall({ action:'login', pin: pinBuffer });
+    if(result.ok){
+      session = { pin: pinBuffer, driver: result.driver };
+      pinBuffer = '';
+      enterApp();
+    } else {
+      document.getElementById('loginError').textContent = result.error || 'Incorrect PIN.';
+      pinBuffer = '';
+      renderPinDots();
+    }
+  }catch(err){
+    document.getElementById('loginError').textContent = 'Could not reach the Sheet — check your connection.';
+    pinBuffer = '';
+    renderPinDots();
+  }
+}
+
+function enterApp(){
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('app').style.display = 'block';
+  document.getElementById('whoBox').style.display = 'flex';
+  document.getElementById('whoName').textContent = session.driver;
+  document.getElementById('coDriverLabel').textContent = session.driver;
+  document.getElementById('ciDriverLabel').textContent = session.driver;
+  showTab('checkout');
+  refreshAll();
+}
+function logOut(){
+  session = { pin: null, driver: null };
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('whoBox').style.display = 'none';
+  document.getElementById('loginScreen').style.display = 'flex';
+  pinBuffer = ''; renderPinDots();
+  document.getElementById('loginError').textContent = '';
+}
+document.getElementById('btnLogout').addEventListener('click', logOut);
+renderPinDots();
+
+// ───────── TABS ─────────
+function showTab(name){
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
+  ['checkout','checkin','log'].forEach(n=>{
+    document.getElementById('tab-'+n).style.display = (n===name) ? 'block' : 'none';
+  });
+  if(name !== 'checkout') refreshAll();
+}
+document.querySelectorAll('.tab-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=> showTab(btn.dataset.tab));
+});
+
+// ───────── DATA / RENDERING ─────────
+async function refreshAll(){
+  if(!isConfigured()){ document.getElementById('configWarning').style.display = 'block'; return; }
+  try{
+    const result = await apiCall({ action:'all' });
+    cachedRows = result.rows || [];
+    renderCheckinSelect();
+    renderLog();
+    updateStats();
+  }catch(e){
+    showToast('Could not reach the Google Sheet — check your connection.');
+  }
+}
+
+function renderCheckinSelect(){
+  const sel = document.getElementById('inSelect');
+  sel.innerHTML = '';
+  const mine = cachedRows.filter(r => r.Status === 'OUT' && r.Driver === session.driver);
+  if(mine.length === 0){
+    sel.innerHTML = '<option value="">You have no vehicles checked out</option>';
+    document.getElementById('inDetails').innerHTML = '';
+    document.getElementById('btnCheckin').disabled = true;
+    return;
+  }
+  mine.slice().reverse().forEach(r=>{
+    const opt = document.createElement('option');
+    opt.value = r.ID;
+    opt.textContent = r.Vehicle + ' — since ' + new Date(r.CheckOutTime).toLocaleString();
+    sel.appendChild(opt);
+  });
+  updateCheckinDetails();
+}
+
+function updateCheckinDetails(){
+  const sel = document.getElementById('inSelect');
+  const row = cachedRows.find(r => String(r.ID) === sel.value);
+  const box = document.getElementById('inDetails');
+  const btn = document.getElementById('btnCheckin');
+  if(!row){ box.innerHTML=''; btn.disabled = true; return; }
+  box.innerHTML = `<div class="field">
+      <label>Starting odometer</label>
+      <div class="mono" style="padding:10px 0; font-size:14px;">${Number(row.StartOdo).toLocaleString()} mi</div>
+    </div>`;
+  btn.disabled = false;
+}
+
+function updateMilesPreview(){
+  const sel = document.getElementById('inSelect');
+  const row = cachedRows.find(r => String(r.ID) === sel.value);
+  const val = parseFloat(document.getElementById('inOdo').value);
+  const preview = document.getElementById('milesPreview');
+  const num = document.getElementById('milesPreviewNum');
+  if(!row || isNaN(val)){ preview.style.display='none'; return; }
+  const miles = val - Number(row.StartOdo);
+  preview.style.display = 'flex';
+  num.textContent = miles >= 0 ? miles.toLocaleString() : '⚠ ' + miles.toLocaleString();
+}
+
+function updateStats(){
+  document.getElementById('statOut').textContent = cachedRows.filter(r=>r.Status==='OUT').length;
+}
+
+function renderLog(){
+  const open = cachedRows.filter(r=>r.Status==='OUT');
+  const outBox = document.getElementById('outNowTable');
+  outBox.innerHTML = open.length === 0
+    ? `<div class="empty">All vehicles are currently in the garage.</div>`
+    : `<table><thead><tr><th>Vehicle</th><th>Driver</th><th>Out since</th><th>Start odo</th></tr></thead><tbody>` +
+      open.map(r=>`<tr><td><strong>${escapeHtml(r.Vehicle)}</strong></td><td>${escapeHtml(r.Driver)}</td><td class="muted">${new Date(r.CheckOutTime).toLocaleString()}</td><td class="mono">${Number(r.StartOdo).toLocaleString()} mi</td></tr>`).join('') +
+      `</tbody></table>`;
+
+  const full = document.getElementById('fullLogTable');
+  if(cachedRows.length === 0){ full.innerHTML = `<div class="empty">No trips logged yet.</div>`; return; }
+  const sorted = cachedRows.slice().sort((a,b)=> new Date(b.CheckOutTime) - new Date(a.CheckOutTime));
+  full.innerHTML = `<table><thead><tr><th>Status</th><th>Vehicle</th><th>Driver</th><th>Out</th><th>In</th><th>Start</th><th>End</th><th>Miles</th><th>Notes</th></tr></thead><tbody>` +
+    sorted.map(r=>`<tr>
+      <td>${r.Status==='OUT' ? '<span class="badge out">Out</span>' : '<span class="badge in">Returned</span>'}</td>
+      <td><strong>${escapeHtml(r.Vehicle)}</strong></td>
+      <td>${escapeHtml(r.Driver)}</td>
+      <td class="muted">${new Date(r.CheckOutTime).toLocaleString()}</td>
+      <td class="muted">${r.CheckInTime ? new Date(r.CheckInTime).toLocaleString() : '—'}</td>
+      <td class="mono">${Number(r.StartOdo).toLocaleString()}</td>
+      <td class="mono">${r.EndOdo !== '' ? Number(r.EndOdo).toLocaleString() : '—'}</td>
+      <td class="mono"><strong>${r.Miles !== '' ? Number(r.Miles).toLocaleString() : '—'}</strong></td>
+      <td class="muted">${escapeHtml([r.NotesOut, r.NotesIn].filter(Boolean).join(' / ')) || '—'}</td>
+    </tr>`).join('') + `</tbody></table>`;
+}
+
+document.getElementById('inSelect').addEventListener('change', ()=>{
+  updateCheckinDetails();
+  document.getElementById('inOdo').value = '';
+  document.getElementById('milesPreview').style.display = 'none';
+});
+document.getElementById('inOdo').addEventListener('input', updateMilesPreview);
+document.getElementById('btnRefresh').addEventListener('click', refreshAll);
+
+document.getElementById('btnCheckout').addEventListener('click', async ()=>{
+  if(!session.pin){ showToast('Session expired — please log in again.'); logOut(); return; }
+  const vehicle = document.getElementById('outVehicle').value.trim();
+  const odo = parseFloat(document.getElementById('outOdo').value);
+  const expected = document.getElementById('outExpected').value.trim();
+  const notes = document.getElementById('outNotes').value.trim();
+
+  if(!vehicle){ showToast('Enter a vehicle.'); return; }
+  if(isNaN(odo) || odo < 0){ showToast('Enter a valid starting odometer.'); return; }
+
+  const btn = document.getElementById('btnCheckout');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Saving…';
+  try{
+    const result = await apiCall({
+      action: 'checkout', pin: session.pin,
+      id: 'trip_' + Date.now() + '_' + Math.random().toString(36).slice(2,7),
+      vehicle, startOdo: odo, checkOutTime: new Date().toISOString(),
+      expected, notesOut: notes
+    });
+    if(!result.ok){ showToast(result.error || 'Could not save.'); return; }
+    showToast(vehicle + ' checked out to ' + result.driver + '. Logging out…');
+    setTimeout(logOut, 1400);
+  }catch(e){
+    showToast('Could not save to the Sheet — check your connection.');
+  }finally{
+    btn.disabled = false; btn.textContent = 'Check out vehicle';
+  }
+});
+
+document.getElementById('btnCheckin').addEventListener('click', async ()=>{
+  if(!session.pin){ showToast('Session expired — please log in again.'); logOut(); return; }
+  const sel = document.getElementById('inSelect');
+  const row = cachedRows.find(r => String(r.ID) === sel.value);
+  if(!row) return;
+  const odo = parseFloat(document.getElementById('inOdo').value);
+  if(isNaN(odo)){ showToast('Enter the return odometer.'); return; }
+  if(odo < Number(row.StartOdo)){ showToast('Return odometer is lower than the start reading — double check.'); return; }
+
+  const btn = document.getElementById('btnCheckin');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Saving…';
+  try{
+    const result = await apiCall({
+      action: 'checkin', pin: session.pin, id: row.ID,
+      endOdo: odo, checkInTime: new Date().toISOString(),
+      notesIn: document.getElementById('inNotes').value.trim()
+    });
+    if(!result.ok){ showToast(result.error || 'Could not save.'); return; }
+    showToast(row.Vehicle + ' checked in — ' + (odo - Number(row.StartOdo)).toLocaleString() + ' miles logged. Logging out…');
+    setTimeout(logOut, 1400);
+  }catch(e){
+    showToast('Could not save to the Sheet — check your connection.');
+  }finally{
+    btn.disabled = false; btn.textContent = 'Check in vehicle';
+  }
+});
+</script>
+</body>
+</html>
