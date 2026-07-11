@@ -186,14 +186,33 @@ function showToast(msg){
 function escapeHtml(s){ const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
 function isConfigured(){ return SHEET_WEBAPP_URL && SHEET_WEBAPP_URL.indexOf('PASTE_YOUR') === -1; }
 
-// Everything is a GET with query params — Apps Script Web Apps redirect
-// on response, and a redirected POST silently downgrades to GET, stripping
-// its body. GET requests aren't affected, so we use GET for writes too.
-async function apiCall(params){
-  const url = SHEET_WEBAPP_URL + '?' + new URLSearchParams(params).toString();
-  const res = await fetch(url);
-  if(!res.ok) throw new Error('Network error: ' + res.status);
-  return res.json();
+// Everything goes through JSONP — loading the response via a <script> tag
+// instead of fetch(). Script tags aren't subject to CORS restrictions, so
+// this works reliably regardless of what headers Apps Script returns,
+// sidestepping the cross-origin read issues fetch() can run into.
+let jsonpCounter = 0;
+function apiCall(params){
+  return new Promise((resolve, reject) => {
+    const callbackName = 'garageLogCb_' + (jsonpCounter++);
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error('Request timed out'));
+    }, 10000);
+
+    function cleanup(){
+      clearTimeout(timeout);
+      delete window[callbackName];
+      if(script.parentNode) script.parentNode.removeChild(script);
+    }
+
+    window[callbackName] = (data) => { cleanup(); resolve(data); };
+
+    const query = new URLSearchParams({ ...params, callback: callbackName }).toString();
+    const script = document.createElement('script');
+    script.src = SHEET_WEBAPP_URL + '?' + query;
+    script.onerror = () => { cleanup(); reject(new Error('Failed to load')); };
+    document.body.appendChild(script);
+  });
 }
 
 // ───────── LOGIN / PIN PAD ─────────
